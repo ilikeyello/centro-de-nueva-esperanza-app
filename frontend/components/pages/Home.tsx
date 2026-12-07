@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Calendar, Gamepad2, Heart, MapPin, Megaphone, Languages, Clock, Users, Play, BookOpen, Repeat } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -22,70 +22,174 @@ interface HomeProps {
   onNavigate: (page: string) => void;
 }
 
-/** How long each event / announcement stays on screen before the next one rotates in. */
-const CYCLE_MS = 7000;
+/** How long each event / announcement stays on screen before the next one slides in. */
+const CYCLE_MS = 12000;
 /** Most items the Home cards rotate through. */
 const CYCLE_MAX = 8;
+/** Space between cards while they slide (wider than the clipping gutter, so no sliver of the next card shows). */
+const SLIDE_GAP_PX = 24;
+/** A drag shorter than this (or 20% of the card width, if more) snaps back instead of changing card. */
+const SWIPE_MIN_PX = 50;
 
 /**
- * Index that advances on a timer so a Home card can rotate through several
- * items. Tapping a dot picks one and restarts the timer. Rotation pauses while
- * the app is in the background and is off for people who asked for reduced motion.
+ * A row of cards that slides sideways: the whole card exits as the next one
+ * enters. It advances on a timer, and can be swiped with a finger or jumped with
+ * the dots. Auto-advance pauses while the app is in the background or a finger is
+ * down, and is off for people who asked for reduced motion.
+ *
+ * Only the previous, current and next card are mounted as "slots". Each slot is
+ * keyed by its position in an ever-growing counter, so a card that moves from
+ * "next" to "current" keeps its element and animates, and the list loops forever
+ * in either direction with no special wrap-around case.
  */
-function useCycle(count: number): readonly [number, (index: number) => void] {
-  const [index, setIndex] = useState(0);
-  const [restart, setRestart] = useState(0);
-
-  useEffect(() => {
-    if (count < 2) return;
-    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) setIndex((i) => (i + 1) % count);
-    }, CYCLE_MS);
-    return () => window.clearInterval(timer);
-  }, [count, restart]);
-
-  const select = (next: number) => {
-    setIndex(next);
-    setRestart((r) => r + 1);
-  };
-
-  // The list can shrink (an item expires) while the index is past the end.
-  return [count === 0 ? 0 : Math.min(index, count - 1), select] as const;
-}
-
-function CycleDots({
+function Carousel({
   count,
-  index,
-  onSelect,
+  renderItem,
   label,
 }: {
   count: number;
-  index: number;
-  onSelect: (index: number) => void;
+  renderItem: (index: number) => ReactNode;
   label: string;
 }) {
-  if (count < 2) return null;
+  const [pos, setPos] = useState(0);
+  const [drag, setDrag] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [restart, setRestart] = useState(0);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ id: number; startX: number; startY: number; locked: boolean } | null>(null);
+  const reducedMotion =
+    typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  const mod = (n: number) => (count > 0 ? ((n % count) + count) % count : 0);
+  const current = mod(pos);
+
+  // Every change of `pos` (timer, swipe or dot) restarts this timer.
+  useEffect(() => {
+    if (count < 2 || dragging || reducedMotion) return;
+    const timer = window.setTimeout(() => {
+      if (document.hidden) setRestart((r) => r + 1);
+      else setPos((p) => p + 1);
+    }, CYCLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [count, dragging, pos, restart, reducedMotion]);
+
+  if (count < 2) return <>{count === 1 ? renderItem(0) : null}</>;
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    gesture.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, locked: false };
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (!g.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        gesture.current = null; // an up/down scroll: leave it to the page
+        return;
+      }
+      g.locked = true;
+      setDragging(true);
+      // Capturing only now (not on pointer down) keeps plain taps on the buttons working.
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* not capturable: the drag still works while the finger stays on the card */
+      }
+    }
+    setDrag(dx);
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (!g || g.id !== e.pointerId) return;
+    gesture.current = null;
+    if (!g.locked) return;
+    const width = frameRef.current?.clientWidth ?? 300;
+    const dx = e.clientX - g.startX;
+    const threshold = Math.max(SWIPE_MIN_PX, width * 0.2);
+    setDragging(false);
+    setDrag(0);
+    if (dx <= -threshold) setPos((p) => p + 1);
+    else if (dx >= threshold) setPos((p) => p - 1);
+  };
+
+  const onPointerCancel = () => {
+    gesture.current = null;
+    setDragging(false);
+    setDrag(0);
+  };
+
+  const slots = [pos - 1, pos, pos + 1];
+
   return (
-    <div className="mt-4 flex items-center justify-center" role="tablist" aria-label={label}>
-      {Array.from({ length: count }, (_, i) => (
-        <button
-          key={i}
-          type="button"
-          role="tab"
-          aria-selected={i === index}
-          aria-label={`${i + 1} / ${count}`}
-          onClick={() => onSelect(i)}
-          className="flex h-6 w-6 items-center justify-center [-webkit-tap-highlight-color:transparent]"
-        >
-          <span
-            className={cn(
-              "block h-2 rounded-full transition-all",
-              i === index ? "w-5 bg-[--sage]" : "w-2 bg-[--border-color]"
-            )}
-          />
-        </button>
-      ))}
+    <div>
+      {/* The padding gives the cards' shadows room; the clipping hides the neighbours. */}
+      <div
+        ref={frameRef}
+        data-swipe-lock
+        role="group"
+        aria-roledescription="carousel"
+        aria-label={label}
+        className="-mx-4 -my-5 overflow-hidden px-4 py-5"
+        style={{ touchAction: "pan-y" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+      >
+        <div className="grid">
+          {/* Invisible copies of every card, so the row is always as tall as the tallest one. */}
+          {Array.from({ length: count }, (_, i) => (
+            <div
+              key={`size-${i}`}
+              aria-hidden="true"
+              {...({ inert: "" } as object)}
+              className="pointer-events-none invisible"
+              style={{ gridArea: "1 / 1" }}
+            >
+              {renderItem(i)}
+            </div>
+          ))}
+          {slots.map((p) => (
+            <div
+              key={p}
+              className="cne-fade-in"
+              style={{
+                gridArea: "1 / 1",
+                transform: `translateX(calc(${p - pos} * (100% + ${SLIDE_GAP_PX}px) + ${drag}px))`,
+                transition: dragging || reducedMotion ? "none" : "transform 500ms cubic-bezier(0.22, 0.8, 0.3, 1)",
+              }}
+            >
+              {renderItem(mod(p))}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center justify-center" role="tablist" aria-label={label}>
+        {Array.from({ length: count }, (_, i) => (
+          <button
+            key={i}
+            type="button"
+            role="tab"
+            aria-selected={i === current}
+            aria-label={`${i + 1} / ${count}`}
+            onClick={() => setPos(pos + (i - current))}
+            className="flex h-6 w-6 items-center justify-center [-webkit-tap-highlight-color:transparent]"
+          >
+            <span
+              className={cn(
+                "block h-2 rounded-full transition-all",
+                i === current ? "w-5 bg-[--sage]" : "w-2 bg-[--border-color]"
+              )}
+            />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -198,12 +302,6 @@ export function Home({ onNavigate }: HomeProps) {
     [eventsData]
   );
 
-  const [eventIndex, selectEvent] = useCycle(homeEvents.length);
-  const [announcementIndex, selectAnnouncement] = useCycle(homeAnnouncements.length);
-  const activeEvent = homeEvents[eventIndex]?.ev;
-  const activeEventNext = homeEvents[eventIndex]?.next;
-  const activeAnnouncement = homeAnnouncements[announcementIndex];
-
   // Open the Bulletin Board with one specific item expanded.
   const openOnBoard = (kind: "event" | "announcement", id: number) => {
     onNavigate("bulletin");
@@ -224,20 +322,104 @@ export function Home({ onNavigate }: HomeProps) {
     };
   }, [donationUrl]);
 
-  const formattedDate = activeEventNext
-    ? activeEventNext.toLocaleString(
-        language === "en" ? "en-US" : "es-ES",
-        {
-          weekday: "long",
-          month: "long",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-          hour12: true,
-        }
-      )
-    : null;
-  const repeatText = activeEvent ? describeRepeat(activeEvent.repeat, language) : "";
+  const formatEventDate = (next: Date) =>
+    next.toLocaleString(language === "en" ? "en-US" : "es-ES", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+
+  const renderEventCard = (ev: (typeof homeEvents)[number]["ev"], next: Date) => {
+    const repeatText = describeRepeat(ev.repeat, language);
+    return (
+      <section className="warm-card flex h-full flex-col p-6">
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
+          {t("Upcoming Event", "Próximo Evento")}
+        </p>
+        {ev.imageUrl && (
+          <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+            <img
+              src={ev.imageUrl}
+              alt={t(ev.titleEn, ev.titleEs)}
+              className="h-full w-full object-contain"
+              draggable={false}
+            />
+          </div>
+        )}
+        <h3 className="mt-2 serif-heading text-xl font-bold text-[--ink-dark]">
+          {t(ev.titleEn, ev.titleEs)}
+        </h3>
+        <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-[--sage]" />
+            <span>{formatEventDate(next)}</span>
+          </div>
+          {repeatText && (
+            <div className="flex items-center gap-2">
+              <Repeat className="h-4 w-4 text-[--sage]" />
+              <span>{repeatText}</span>
+            </div>
+          )}
+          {ev.location && (
+            <div className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[--sage]" />
+              <span>{ev.location}</span>
+            </div>
+          )}
+        </div>
+        <div className="mt-auto pt-4">
+          <Button onClick={() => openOnBoard("event", ev.id)} className="warm-button-primary w-full px-4 py-2">
+            {t("See Details", "Ver detalles")}
+          </Button>
+        </div>
+      </section>
+    );
+  };
+
+  const renderAnnouncementCard = (announcement: (typeof homeAnnouncements)[number]) => (
+    <section className="warm-card flex h-full flex-col p-6">
+      <div className="flex items-center gap-2">
+        <Megaphone className="h-4 w-4 text-[--sage]" />
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
+          {t("Announcements", "Anuncios")}
+        </p>
+      </div>
+      {announcement.imageUrl && (
+        <div className="mt-4 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+          <img
+            src={announcement.imageUrl}
+            alt={t(announcement.titleEn, announcement.titleEs)}
+            className="h-full w-full object-contain"
+            draggable={false}
+          />
+        </div>
+      )}
+      <h3 className="mt-3 serif-heading text-xl font-bold text-[--ink-dark]">
+        {htmlToPlainText(t(announcement.titleEn, announcement.titleEs))}
+      </h3>
+      <p className="mt-2 line-clamp-4 text-[--ink-mid]">
+        {htmlToPlainText(t(announcement.contentEn, announcement.contentEs))}
+      </p>
+      <div className="mt-auto flex items-center justify-between gap-4 pt-4">
+        <span className="text-xs text-[--ink-light]">
+          {new Date(announcement.createdAt).toLocaleDateString(
+            language === "en" ? "en-US" : "es-ES",
+            { month: "long", day: "numeric", year: "numeric" }
+          )}
+        </span>
+        <Button
+          variant="outline"
+          onClick={() => openOnBoard("announcement", announcement.id)}
+          className="border-[--border-color] px-4 py-2 text-[--ink-dark]"
+        >
+          {t("Read More", "Leer Más")}
+        </Button>
+      </div>
+    </section>
+  );
 
   const quickActions = [
     {
@@ -392,6 +574,15 @@ export function Home({ onNavigate }: HomeProps) {
         {/* Top row: Upcoming Event first in DOM (top on mobile), right column on desktop */}
         <div className="grid gap-8 lg:grid-cols-3">
           {/* Upcoming Event — first in DOM so it's top on mobile; col 3 on desktop */}
+          {!eventsLoading && !eventsError && homeEvents.length > 0 ? (
+            <div className="lg:col-start-3 lg:row-start-1">
+              <Carousel
+                count={homeEvents.length}
+                label={t("Upcoming events", "Próximos eventos")}
+                renderItem={(i) => renderEventCard(homeEvents[i].ev, homeEvents[i].next)}
+              />
+            </div>
+          ) : (
           <section className="warm-card p-6 lg:col-start-3 lg:row-start-1">
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
               {t("Upcoming Event", "Próximo Evento")}
@@ -435,56 +626,6 @@ export function Home({ onNavigate }: HomeProps) {
                   )}
                 </div>
               </div>
-            ) : activeEvent ? (
-              <>
-                {/* key re-mounts the block so it fades in each time the card rotates */}
-                <div key={activeEvent.id} className="cne-fade-in">
-                  {activeEvent.imageUrl && (
-                    <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
-                      <img
-                        src={activeEvent.imageUrl}
-                        alt={t(activeEvent.titleEn, activeEvent.titleEs)}
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                  )}
-                  <h3 className="mt-2 serif-heading text-xl font-bold text-[--ink-dark]">
-                    {t(activeEvent.titleEn, activeEvent.titleEs)}
-                  </h3>
-                  <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
-                    {formattedDate && (
-                      <div className="flex items-center gap-2">
-                        <Calendar className="h-4 w-4 text-[--sage]" />
-                        <span>{formattedDate}</span>
-                      </div>
-                    )}
-                    {repeatText && (
-                      <div className="flex items-center gap-2">
-                        <Repeat className="h-4 w-4 text-[--sage]" />
-                        <span>{repeatText}</span>
-                      </div>
-                    )}
-                    {activeEvent.location && (
-                      <div className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 text-[--sage]" />
-                        <span>{activeEvent.location}</span>
-                      </div>
-                    )}
-                  </div>
-                  <Button
-                    onClick={() => openOnBoard("event", activeEvent.id)}
-                    className="warm-button-primary mt-4 w-full px-4 py-2"
-                  >
-                    {t("See Details", "Ver detalles")}
-                  </Button>
-                </div>
-                <CycleDots
-                  count={homeEvents.length}
-                  index={eventIndex}
-                  onSelect={selectEvent}
-                  label={t("Upcoming events", "Próximos eventos")}
-                />
-              </>
             ) : (
               <div className="mt-4">
                 <h3 className="text-xl font-semibold text-[--ink-dark]">
@@ -524,6 +665,7 @@ export function Home({ onNavigate }: HomeProps) {
               </div>
             )}
           </section>
+          )}
 
           {/* Quick Actions — cols 1–2 on desktop, second on mobile */}
           <div className="space-y-6 lg:col-start-1 lg:col-span-2 lg:row-start-1">
@@ -604,59 +746,13 @@ export function Home({ onNavigate }: HomeProps) {
               })}
             </div>
 
-            {/* Active announcements, rotating, directly under the Quick Action buttons. */}
-            {activeAnnouncement && (
-              <section className="warm-card p-6">
-                <div className="flex items-center gap-2">
-                  <Megaphone className="h-4 w-4 text-[--sage]" />
-                  <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
-                    {t("Announcements", "Anuncios")}
-                  </p>
-                </div>
-                {/* key re-mounts the block so it fades in each time the card rotates */}
-                <div key={activeAnnouncement.id} className="cne-fade-in">
-                  {activeAnnouncement.imageUrl && (
-                    <div className="mt-4 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
-                      <img
-                        src={activeAnnouncement.imageUrl}
-                        alt={t(activeAnnouncement.titleEn, activeAnnouncement.titleEs)}
-                        className="h-full w-full object-contain"
-                      />
-                    </div>
-                  )}
-                  <h3 className="mt-3 serif-heading text-xl font-bold text-[--ink-dark]">
-                    {htmlToPlainText(
-                      t(activeAnnouncement.titleEn, activeAnnouncement.titleEs)
-                    )}
-                  </h3>
-                  <p className="mt-2 line-clamp-4 text-[--ink-mid]">
-                    {htmlToPlainText(
-                      t(activeAnnouncement.contentEn, activeAnnouncement.contentEs)
-                    )}
-                  </p>
-                  <div className="mt-4 flex items-center justify-between gap-4">
-                    <span className="text-xs text-[--ink-light]">
-                      {new Date(activeAnnouncement.createdAt).toLocaleDateString(
-                        language === "en" ? "en-US" : "es-ES",
-                        { month: "long", day: "numeric", year: "numeric" }
-                      )}
-                    </span>
-                    <Button
-                      variant="outline"
-                      onClick={() => openOnBoard("announcement", activeAnnouncement.id)}
-                      className="border-[--border-color] px-4 py-2 text-[--ink-dark]"
-                    >
-                      {t("Read More", "Leer Más")}
-                    </Button>
-                  </div>
-                </div>
-                <CycleDots
-                  count={homeAnnouncements.length}
-                  index={announcementIndex}
-                  onSelect={selectAnnouncement}
-                  label={t("Announcements", "Anuncios")}
-                />
-              </section>
+            {/* Active announcements, sliding, directly under the Quick Action buttons. */}
+            {homeAnnouncements.length > 0 && (
+              <Carousel
+                count={homeAnnouncements.length}
+                label={t("Announcements", "Anuncios")}
+                renderItem={(i) => renderAnnouncementCard(homeAnnouncements[i])}
+              />
             )}
           </div>
 
