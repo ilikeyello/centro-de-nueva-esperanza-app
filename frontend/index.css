@@ -1102,6 +1102,16 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 2px 12px rgba(0, 0, 0, 0.25);
 }
 
+/* Home: cycling event / announcement cards fade in when the next one rotates in */
+@keyframes cne-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.cne-fade-in { animation: cne-fade-in 0.45s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .cne-fade-in { animation: none; }
+}
+
 /* News & events: the full post eases in when "Read more" opens it */
 @keyframes blogpost-expand {
   from { opacity: 0.4; transform: translateY(-4px); }

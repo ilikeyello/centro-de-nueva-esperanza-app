@@ -237,10 +237,10 @@ export function Navigation({ currentPage, onNavigate, swipePageIndex = -1, swipe
     { id: "home", icon: Home, labelEn: "Home", labelEs: "Inicio" },
     { id: "bible", icon: BookOpen, labelEn: "Bible", labelEs: "Biblia" },
     { id: "media", icon: Play, labelEn: "Media", labelEs: "Medios" },
-    { id: "news", icon: Megaphone, labelEn: "News", labelEs: "Noticias" },
-    // Bulletin (user-generated content) hidden while UGC is disabled. See featureFlags.ts.
+    { id: "bulletin", icon: Megaphone, labelEn: "Bulletin", labelEs: "Tablón" },
+    // Community (user-generated content) hidden while UGC is disabled. See featureFlags.ts.
     ...(UGC_ENABLED
-      ? [{ id: "bulletin", icon: MessageCircle, labelEn: "Bulletin", labelEs: "Tablón" }]
+      ? [{ id: "community", icon: MessageCircle, labelEn: "Community", labelEs: "Comunidad" }]
       : []),
   ];
 

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigation } from "./Navigation";
 import { Home } from "./pages/Home";
-import { News } from "./pages/News";
 import { BulletinBoard } from "./pages/BulletinBoard";
+import { CommunityBoard } from "./pages/CommunityBoard";
 import { Donations } from "./pages/Donations";
 import { Media } from "./pages/Media";
 import { Games } from "./pages/Games";
@@ -35,7 +35,7 @@ type Page =
   | "bible"
   | "media"
   | "bulletin"
-  | "news"
+  | "community"
   | "donations"
   | "contact"
   | "games"
@@ -47,9 +47,10 @@ type Page =
   | "notifications";
 
 /** Pages in the horizontal pager, in order. */
-// "bulletin" (user-generated content) is excluded while UGC is disabled. See featureFlags.ts.
-const SWIPE_PAGES: Page[] = (["home", "bible", "media", "news", "bulletin"] as Page[])
-  .filter((p) => UGC_ENABLED || p !== "bulletin");
+// "bulletin" is the Bulletin Board (announcements, events, posts). "community" is the
+// user-generated content page, excluded while UGC is disabled. See featureFlags.ts.
+const SWIPE_PAGES: Page[] = (["home", "bible", "media", "bulletin", "community"] as Page[])
+  .filter((p) => UGC_ENABLED || p !== "community");
 
 /** Index of the Media page — its wrapper holds the always-mounted livestream PIP iframe. */
 const MEDIA_INDEX = SWIPE_PAGES.indexOf("media");
@@ -690,10 +691,10 @@ export function AppInner() {
         window.dispatchEvent(new CustomEvent("cne-set-news-tab", {
           detail: hash === "#news-events" ? "events" : "announcements",
         }));
-        handleNavigate("news");
+        handleNavigate("bulletin");
         focusItem(hash === "#news-events" ? "event" : "announcement");
       } else if (hash === "#bulletin") {
-        handleNavigate(UGC_ENABLED ? "bulletin" : "home");
+        handleNavigate(UGC_ENABLED ? "community" : "home");
       } else if (hash === "#home") {
         handleNavigate("home");
       } else if (hash === "#donations") {
@@ -880,8 +881,8 @@ export function AppInner() {
                   {page === "home"     && <Home onNavigate={handleNavigate} />}
                   {page === "bible"    && <Bible onNavigate={handleNavigate} />}
                   {page === "media"    && null /* Media renders externally in mediaWrapperRef for PIP support */}
-                  {page === "news"     && <News />}
-                  {page === "bulletin" && UGC_ENABLED && <BulletinBoard onNavigate={handleNavigate} />}
+                  {page === "bulletin" && <BulletinBoard />}
+                  {page === "community" && UGC_ENABLED && <CommunityBoard onNavigate={handleNavigate} />}
                 </div>
               </div>
             ))}

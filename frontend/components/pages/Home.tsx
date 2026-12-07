@@ -1,5 +1,5 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { Calendar, Gamepad2, Heart, MapPin, Megaphone, Languages, Clock, Users, Play, BookOpen } from "lucide-react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { Calendar, Gamepad2, Heart, MapPin, Megaphone, Languages, Clock, Users, Play, BookOpen, Repeat } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,13 +14,81 @@ import { getChurchAdditionalInfo } from "../../lib/mainSiteData";
 import { getDonationUrl, invalidateDonationPrewarm, openDonationSheet, prewarmDonation } from "../../lib/donations";
 import { openSheetBrowser } from "../../lib/systemBrowser";
 import { UGC_ENABLED } from "@/lib/featureFlags";
+import { cn } from "@/lib/utils";
+import { describeRepeat, isExpired, nextOccurrence } from "../../lib/bulletin";
 import { VerseOfTheDayDialog, VerseOfTheDayHero, useVerseOfTheDay } from "../VerseOfTheDay";
 
 interface HomeProps {
   onNavigate: (page: string) => void;
 }
 
-const NEWS_DEFAULT_TAB_KEY = "cne-news-default-tab";
+/** How long each event / announcement stays on screen before the next one rotates in. */
+const CYCLE_MS = 7000;
+/** Most items the Home cards rotate through. */
+const CYCLE_MAX = 8;
+
+/**
+ * Index that advances on a timer so a Home card can rotate through several
+ * items. Tapping a dot picks one and restarts the timer. Rotation pauses while
+ * the app is in the background and is off for people who asked for reduced motion.
+ */
+function useCycle(count: number): readonly [number, (index: number) => void] {
+  const [index, setIndex] = useState(0);
+  const [restart, setRestart] = useState(0);
+
+  useEffect(() => {
+    if (count < 2) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setIndex((i) => (i + 1) % count);
+    }, CYCLE_MS);
+    return () => window.clearInterval(timer);
+  }, [count, restart]);
+
+  const select = (next: number) => {
+    setIndex(next);
+    setRestart((r) => r + 1);
+  };
+
+  // The list can shrink (an item expires) while the index is past the end.
+  return [count === 0 ? 0 : Math.min(index, count - 1), select] as const;
+}
+
+function CycleDots({
+  count,
+  index,
+  onSelect,
+  label,
+}: {
+  count: number;
+  index: number;
+  onSelect: (index: number) => void;
+  label: string;
+}) {
+  if (count < 2) return null;
+  return (
+    <div className="mt-4 flex items-center justify-center" role="tablist" aria-label={label}>
+      {Array.from({ length: count }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          role="tab"
+          aria-selected={i === index}
+          aria-label={`${i + 1} / ${count}`}
+          onClick={() => onSelect(i)}
+          className="flex h-6 w-6 items-center justify-center [-webkit-tap-highlight-color:transparent]"
+        >
+          <span
+            className={cn(
+              "block h-2 rounded-full transition-all",
+              i === index ? "w-5 bg-[--sage]" : "w-2 bg-[--border-color]"
+            )}
+          />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /**
  * Announcement bodies are rich text from the dashboard editor, so they arrive
@@ -96,20 +164,53 @@ export function Home({ onNavigate }: HomeProps) {
 
   const { verse, loading: verseLoading } = useVerseOfTheDay();
 
+  // Same query as the Bulletin Board page, so both share one fetch.
   const { data: announcementsData } = useQuery({
-    queryKey: ["announcements", "latest"],
-    queryFn: () => backend.listAnnouncements({ limit: 5 }),
+    queryKey: ["announcements"],
+    queryFn: () => backend.listAnnouncements({ limit: 50 }),
   });
 
-  // listAnnouncements sorts by priority then recency, so the newest is not
-  // necessarily first — sort by date here and drop anything already expired.
-  const latestAnnouncement = (announcementsData?.announcements ?? [])
-    .filter((a: any) => !a.expiresAt || new Date(a.expiresAt).getTime() > Date.now())
-    .slice()
-    .sort(
-      (a: any, b: any) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    )[0];
+  // Active announcements to rotate through: pinned first, then urgent, then newest.
+  // Regular posts and anything past its expiry date stay off Home.
+  const homeAnnouncements = useMemo(
+    () =>
+      (announcementsData?.announcements ?? [])
+        .filter((a) => a.kind !== "post" && !isExpired(a.expiresAt))
+        .sort(
+          (a, b) =>
+            Number(b.pinned) - Number(a.pinned) ||
+            Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+        .slice(0, CYCLE_MAX),
+    [announcementsData]
+  );
+
+  // Events that still have a date ahead (one-off, extra dates or weekly): pinned
+  // first, then whichever happens soonest.
+  const homeEvents = useMemo(
+    () =>
+      (eventsData?.events ?? [])
+        .map((ev) => ({ ev, next: nextOccurrence(ev) }))
+        .filter((x): x is { ev: typeof x.ev; next: Date } => x.next !== null)
+        .sort((a, b) => Number(b.ev.pinned) - Number(a.ev.pinned) || a.next.getTime() - b.next.getTime())
+        .slice(0, CYCLE_MAX),
+    [eventsData]
+  );
+
+  const [eventIndex, selectEvent] = useCycle(homeEvents.length);
+  const [announcementIndex, selectAnnouncement] = useCycle(homeAnnouncements.length);
+  const activeEvent = homeEvents[eventIndex]?.ev;
+  const activeEventNext = homeEvents[eventIndex]?.next;
+  const activeAnnouncement = homeAnnouncements[announcementIndex];
+
+  // Open the Bulletin Board with one specific item expanded.
+  const openOnBoard = (kind: "event" | "announcement", id: number) => {
+    onNavigate("bulletin");
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("cne-focus-item", { detail: { kind, id: String(id) } }));
+    }, 50);
+  };
 
   const donationUrl = getDonationUrl(churchInfo);
 
@@ -123,9 +224,8 @@ export function Home({ onNavigate }: HomeProps) {
     };
   }, [donationUrl]);
 
-  const nextEvent = eventsData?.events?.[0];
-  const formattedDate = nextEvent
-    ? new Date(nextEvent.eventDate).toLocaleString(
+  const formattedDate = activeEventNext
+    ? activeEventNext.toLocaleString(
         language === "en" ? "en-US" : "es-ES",
         {
           weekday: "long",
@@ -137,6 +237,7 @@ export function Home({ onNavigate }: HomeProps) {
         }
       )
     : null;
+  const repeatText = activeEvent ? describeRepeat(activeEvent.repeat, language) : "";
 
   const quickActions = [
     {
@@ -193,7 +294,7 @@ export function Home({ onNavigate }: HomeProps) {
           "Tu petición ahora es visible en el Tablón Comunitario."
         ),
       });
-      onNavigate("bulletin");
+      onNavigate("community");
     },
     onError: (error: Error) => {
       toast({
@@ -334,51 +435,55 @@ export function Home({ onNavigate }: HomeProps) {
                   )}
                 </div>
               </div>
-            ) : nextEvent ? (
+            ) : activeEvent ? (
               <>
-                {nextEvent.imageUrl && (
-                  <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
-                    <img
-                      src={nextEvent.imageUrl}
-                      alt={t(nextEvent.titleEn, nextEvent.titleEs)}
-                      className="h-full w-full object-contain"
-                    />
+                {/* key re-mounts the block so it fades in each time the card rotates */}
+                <div key={activeEvent.id} className="cne-fade-in">
+                  {activeEvent.imageUrl && (
+                    <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+                      <img
+                        src={activeEvent.imageUrl}
+                        alt={t(activeEvent.titleEn, activeEvent.titleEs)}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <h3 className="mt-2 serif-heading text-xl font-bold text-[--ink-dark]">
+                    {t(activeEvent.titleEn, activeEvent.titleEs)}
+                  </h3>
+                  <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
+                    {formattedDate && (
+                      <div className="flex items-center gap-2">
+                        <Calendar className="h-4 w-4 text-[--sage]" />
+                        <span>{formattedDate}</span>
+                      </div>
+                    )}
+                    {repeatText && (
+                      <div className="flex items-center gap-2">
+                        <Repeat className="h-4 w-4 text-[--sage]" />
+                        <span>{repeatText}</span>
+                      </div>
+                    )}
+                    {activeEvent.location && (
+                      <div className="flex items-center gap-2">
+                        <MapPin className="h-4 w-4 text-[--sage]" />
+                        <span>{activeEvent.location}</span>
+                      </div>
+                    )}
                   </div>
-                )}
-                <h3 className="mt-2 serif-heading text-xl font-bold text-[--ink-dark]">
-                  {t(nextEvent.titleEn, nextEvent.titleEs)}
-                </h3>
-                <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
-                  {formattedDate && (
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4 text-[--sage]" />
-                      <span>{formattedDate}</span>
-                    </div>
-                  )}
-                  {nextEvent.location && (
-                    <div className="flex items-center gap-2">
-                      <MapPin className="h-4 w-4 text-[--sage]" />
-                      <span>{nextEvent.location}</span>
-                    </div>
-                  )}
+                  <Button
+                    onClick={() => openOnBoard("event", activeEvent.id)}
+                    className="warm-button-primary mt-4 w-full px-4 py-2"
+                  >
+                    {t("See Details", "Ver detalles")}
+                  </Button>
                 </div>
-                <Button
-                  onClick={() => {
-                    if (typeof window !== "undefined") {
-                      // News is always mounted, so ask it to switch to the
-                      // events tab via a runtime event (localStorage is only
-                      // read at app startup).
-                      window.localStorage.setItem(NEWS_DEFAULT_TAB_KEY, "events");
-                      window.dispatchEvent(
-                        new CustomEvent("cne-set-news-tab", { detail: "events" })
-                      );
-                    }
-                    onNavigate("news");
-                  }}
-                  className="warm-button-primary mt-4 w-full px-4 py-2"
-                >
-                  {t("See Details", "Ver detalles")}
-                </Button>
+                <CycleDots
+                  count={homeEvents.length}
+                  index={eventIndex}
+                  onSelect={selectEvent}
+                  label={t("Upcoming events", "Próximos eventos")}
+                />
               </>
             ) : (
               <div className="mt-4">
@@ -499,57 +604,58 @@ export function Home({ onNavigate }: HomeProps) {
               })}
             </div>
 
-            {/* Latest announcement, directly under the Quick Action buttons. */}
-            {latestAnnouncement && (
+            {/* Active announcements, rotating, directly under the Quick Action buttons. */}
+            {activeAnnouncement && (
               <section className="warm-card p-6">
                 <div className="flex items-center gap-2">
                   <Megaphone className="h-4 w-4 text-[--sage]" />
                   <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
-                    {t("Latest Announcement", "Último Anuncio")}
+                    {t("Announcements", "Anuncios")}
                   </p>
                 </div>
-                {latestAnnouncement.imageUrl && (
-                  <div className="mt-4 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
-                    <img
-                      src={latestAnnouncement.imageUrl}
-                      alt={t(latestAnnouncement.titleEn, latestAnnouncement.titleEs)}
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
-                )}
-                <h3 className="mt-3 serif-heading text-xl font-bold text-[--ink-dark]">
-                  {htmlToPlainText(
-                    t(latestAnnouncement.titleEn, latestAnnouncement.titleEs)
+                {/* key re-mounts the block so it fades in each time the card rotates */}
+                <div key={activeAnnouncement.id} className="cne-fade-in">
+                  {activeAnnouncement.imageUrl && (
+                    <div className="mt-4 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+                      <img
+                        src={activeAnnouncement.imageUrl}
+                        alt={t(activeAnnouncement.titleEn, activeAnnouncement.titleEs)}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
                   )}
-                </h3>
-                <p className="mt-2 line-clamp-4 text-[--ink-mid]">
-                  {htmlToPlainText(
-                    t(latestAnnouncement.contentEn, latestAnnouncement.contentEs)
-                  )}
-                </p>
-                <div className="mt-4 flex items-center justify-between gap-4">
-                  <span className="text-xs text-[--ink-light]">
-                    {new Date(latestAnnouncement.createdAt).toLocaleDateString(
-                      language === "en" ? "en-US" : "es-ES",
-                      { month: "long", day: "numeric", year: "numeric" }
+                  <h3 className="mt-3 serif-heading text-xl font-bold text-[--ink-dark]">
+                    {htmlToPlainText(
+                      t(activeAnnouncement.titleEn, activeAnnouncement.titleEs)
                     )}
-                  </span>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (typeof window !== "undefined") {
-                        window.localStorage.setItem(NEWS_DEFAULT_TAB_KEY, "announcements");
-                        window.dispatchEvent(
-                          new CustomEvent("cne-set-news-tab", { detail: "announcements" })
-                        );
-                      }
-                      onNavigate("news");
-                    }}
-                    className="border-[--border-color] px-4 py-2 text-[--ink-dark]"
-                  >
-                    {t("See All", "Ver Todos")}
-                  </Button>
+                  </h3>
+                  <p className="mt-2 line-clamp-4 text-[--ink-mid]">
+                    {htmlToPlainText(
+                      t(activeAnnouncement.contentEn, activeAnnouncement.contentEs)
+                    )}
+                  </p>
+                  <div className="mt-4 flex items-center justify-between gap-4">
+                    <span className="text-xs text-[--ink-light]">
+                      {new Date(activeAnnouncement.createdAt).toLocaleDateString(
+                        language === "en" ? "en-US" : "es-ES",
+                        { month: "long", day: "numeric", year: "numeric" }
+                      )}
+                    </span>
+                    <Button
+                      variant="outline"
+                      onClick={() => openOnBoard("announcement", activeAnnouncement.id)}
+                      className="border-[--border-color] px-4 py-2 text-[--ink-dark]"
+                    >
+                      {t("Read More", "Leer Más")}
+                    </Button>
+                  </div>
                 </div>
+                <CycleDots
+                  count={homeAnnouncements.length}
+                  index={announcementIndex}
+                  onSelect={selectAnnouncement}
+                  label={t("Announcements", "Anuncios")}
+                />
               </section>
             )}
           </div>

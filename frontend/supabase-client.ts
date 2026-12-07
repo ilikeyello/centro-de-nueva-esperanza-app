@@ -13,6 +13,7 @@ import {
   type LivestreamInfo,
   type MusicTrack
 } from './lib/mainSiteData';
+import { parseRepeatRule, nextOccurrence, type RepeatRule } from './lib/bulletin';
 
 // --- Environment Variables ---
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -92,6 +93,11 @@ export interface Event {
   createdBy: string;
   rsvpCount: number;
   rsvpFields: RsvpField[];
+  /** Further dates besides `eventDate` (which is always the first date). */
+  extraDates: string[];
+  /** Weekly repeat, if any. Starts on `eventDate`. */
+  repeat: RepeatRule | null;
+  pinned: boolean;
 }
 
 export interface Announcement {
@@ -109,6 +115,9 @@ export interface Announcement {
   imageUrls: string[];
   /** Null means it never expires. */
   expiresAt: string | null;
+  pinned: boolean;
+  /** 'post' is a regular bulletin post (not an announcement). */
+  kind: 'announcement' | 'post';
 }
 
 export interface PrayerRequest {
@@ -207,16 +216,13 @@ export class ChurchApiService {
   
   // Events
   async listEvents(params: { upcoming?: boolean }): Promise<{ events: Event[] }> {
-    let query = this.client
+    // No date filter in the query: events can repeat or have extra dates, so
+    // whether one is still upcoming is worked out below, not by event_date alone.
+    const { data, error } = await this.client
       .from('events')
       .select('*, event_rsvps(attendees)')
-      .eq('organization_id', this.orgId);
-    
-    if (params.upcoming) {
-      query = query.gte('event_date', new Date().toISOString());
-    }
-    
-    const { data, error } = await query.order('event_date', { ascending: false });
+      .eq('organization_id', this.orgId)
+      .order('event_date', { ascending: false });
     
     if (error) throw error;
     
@@ -237,9 +243,22 @@ export class ChurchApiService {
       rsvpCount: Array.isArray(e.event_rsvps)
         ? e.event_rsvps.reduce((sum: number, r: any) => sum + (r.attendees || 1), 0)
         : 0,
-      rsvpFields: Array.isArray(e.rsvp_fields) ? e.rsvp_fields : []
+      rsvpFields: Array.isArray(e.rsvp_fields) ? e.rsvp_fields : [],
+      extraDates: Array.isArray(e.extra_dates) ? e.extra_dates : [],
+      repeat: parseRepeatRule(e.repeat_rule),
+      pinned: e.pinned === true
     }));
-    
+
+    if (params.upcoming) {
+      // Only events that still have a date ahead of them, soonest first.
+      const now = new Date();
+      const withNext = events
+        .map((ev: Event) => ({ ev, next: nextOccurrence(ev, now) }))
+        .filter((x: { ev: Event; next: Date | null }) => x.next !== null)
+        .sort((a: { next: Date | null }, b: { next: Date | null }) => a.next!.getTime() - b.next!.getTime());
+      return { events: withNext.map((x: { ev: Event }) => x.ev) };
+    }
+
     return { events };
   }
   
@@ -267,7 +286,9 @@ export class ChurchApiService {
       createdBy: a.created_by ?? "",
       imageUrl: a.image_url ?? null,
       imageUrls: normalizeImageUrls(a.image_urls, a.image_url),
-      expiresAt: a.expires_at ?? null
+      expiresAt: a.expires_at ?? null,
+      pinned: a.pinned === true,
+      kind: (a.kind === 'post' ? 'post' : 'announcement') as 'announcement' | 'post'
     }));
     
     return { announcements };
@@ -597,6 +618,8 @@ export class ChurchApiService {
       imageUrl: data.image_url ?? null,
       imageUrls: normalizeImageUrls(data.image_urls, data.image_url),
       expiresAt: data.expires_at ?? null,
+      pinned: data.pinned === true,
+      kind: (data.kind === 'post' ? 'post' : 'announcement') as 'announcement' | 'post',
     };
   }
 
@@ -670,6 +693,9 @@ export class ChurchApiService {
       createdBy: data.created_by,
       rsvpCount: 0,
       rsvpFields: Array.isArray(data.rsvp_fields) ? data.rsvp_fields : [],
+      extraDates: Array.isArray(data.extra_dates) ? data.extra_dates : [],
+      repeat: parseRepeatRule(data.repeat_rule),
+      pinned: data.pinned === true,
     };
   }
 

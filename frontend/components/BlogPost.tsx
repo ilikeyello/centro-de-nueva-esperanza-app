@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Calendar, MapPin, Clock, User, Users, ChevronDown, ChevronUp, Images } from 'lucide-react';
+import { Calendar, MapPin, Clock, User, ChevronDown, ChevronUp, Images, Pin, Repeat } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { PostImageCarousel } from './PostImageCarousel';
 
@@ -55,14 +55,24 @@ interface BlogPostProps {
   date: string;
   author?: string;
   location?: string;
-  type: 'announcement' | 'event';
+  type: 'announcement' | 'event' | 'post';
   priority?: string;
+  /** Events: the date to feature (the next one that is still ahead). */
   eventDate?: string;
-  maxAttendees?: number;
-  rsvpCount?: number;
+  /** Events: upcoming dates, soonest first. Listed in the full view. */
+  dates?: Date[];
+  /** Events: e.g. "Every Wed, Sun". Empty/undefined when the event doesn't repeat. */
+  repeatLabel?: string;
+  pinned?: boolean;
   actions?: React.ReactNode;
   /** Open the full view (e.g. when a notification points at this post). */
   forceExpanded?: boolean;
+  /**
+   * Controlled open/close. When given, the parent decides which card is open
+   * (so opening one closes the others) and hears about taps via onExpandedChange.
+   */
+  expanded?: boolean;
+  onExpandedChange?: (open: boolean) => void;
 }
 
 export function BlogPost({
@@ -79,19 +89,29 @@ export function BlogPost({
   type,
   priority,
   eventDate,
-  maxAttendees,
-  rsvpCount,
+  dates,
+  repeatLabel,
+  pinned = false,
   actions,
   forceExpanded = false,
+  expanded: expandedProp,
+  onExpandedChange,
 }: BlogPostProps) {
   const { language, t } = useLanguage();
   // Posts start as a compact row (photo + title) so long lists don't need
   // much scrolling; "Read more" / "More details" opens the full post.
-  const [expanded, setExpanded] = useState(forceExpanded);
+  const [expandedState, setExpandedState] = useState(forceExpanded);
+  const isControlled = expandedProp !== undefined;
+  const expanded = isControlled ? expandedProp : expandedState;
+  const setExpanded = (open: boolean) => {
+    if (!isControlled) setExpandedState(open);
+    onExpandedChange?.(open);
+  };
   const articleRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (forceExpanded) setExpanded(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [forceExpanded]);
 
   const collapse = () => {
@@ -146,8 +166,35 @@ export function BlogPost({
     if (type === 'event') {
       return t('Event', 'Evento');
     }
+    if (type === 'post') {
+      return t('Post', 'Publicación');
+    }
     return t('Announcement', 'Anuncio');
   };
+
+  const pinnedChip = pinned ? (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[--surface-mid] px-2 py-0.5 font-medium text-[--ink-mid]">
+      <Pin className="h-3 w-3" />
+      {t('Pinned', 'Fijado')}
+    </span>
+  ) : null;
+
+  // Events with more than one date: "Every Wed, Sun" or "3 dates".
+  const extraDateCount = dates ? Math.max(0, dates.length - 1) : 0;
+  const scheduleNote = repeatLabel
+    ? repeatLabel
+    : extraDateCount > 0
+      ? t(`+${extraDateCount} more date${extraDateCount === 1 ? '' : 's'}`, `+${extraDateCount} fecha${extraDateCount === 1 ? '' : 's'} más`)
+      : '';
+
+  const formatOccurrence = (d: Date) =>
+    d.toLocaleDateString(language === 'en' ? 'en-US' : 'es-ES', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
 
   const moreLabel = type === 'event' ? t('More details', 'Más detalles') : t('Read more', 'Leer más');
 
@@ -180,10 +227,17 @@ export function BlogPost({
               <span className="rounded-full bg-[--sage-light] px-2 py-0.5 font-medium text-[--sage]">
                 {getTypeLabel()}
               </span>
+              {pinnedChip}
               <span className="inline-flex items-center gap-1">
                 {eventDate ? <Calendar className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
                 {formatShortDate(eventDate || date)}
               </span>
+              {scheduleNote && (
+                <span className="inline-flex items-center gap-1">
+                  <Repeat className="h-3 w-3" />
+                  {scheduleNote}
+                </span>
+              )}
             </div>
             <h2 className="mt-1.5 line-clamp-2 serif-heading text-lg font-bold leading-snug text-[--ink-dark]">
               {title}
@@ -220,8 +274,9 @@ export function BlogPost({
           <span className="inline-flex items-center gap-1 px-2 py-1 bg-[--sage-light] text-[--sage] rounded-full font-medium">
             {getTypeLabel()}
           </span>
-          
-          {eventDate && (
+          {pinnedChip}
+
+          {eventDate && !(dates && dates.length > 1) && (
             <div className="flex items-center gap-1">
               <Calendar className="h-4 w-4" />
               <time dateTime={eventDate}>{formatDate(eventDate)}</time>
@@ -232,13 +287,6 @@ export function BlogPost({
             <div className="flex items-center gap-1">
               <MapPin className="h-4 w-4" />
               <span>{location}</span>
-            </div>
-          )}
-          
-          {maxAttendees && (
-            <div className="flex items-center gap-1">
-              <Users className="h-4 w-4" />
-              <span>{rsvpCount || 0}/{maxAttendees} {t('attending', 'asistentes')}</span>
             </div>
           )}
           
@@ -255,6 +303,29 @@ export function BlogPost({
           {title}
         </h1>
         
+        {/* All upcoming dates (events with several dates or a weekly repeat) */}
+        {dates && dates.length > 1 && (
+          <div className="mb-6 rounded-xl bg-[--surface-mid] p-4">
+            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-[--ink-dark]">
+              <Calendar className="h-4 w-4 text-[--sage]" />
+              {t('Dates', 'Fechas')}
+              {repeatLabel && <span className="font-normal text-[--ink-mid]">· {repeatLabel}</span>}
+            </p>
+            <ul className="space-y-1 text-sm text-[--ink-mid]">
+              {dates.slice(0, 6).map((d) => (
+                <li key={d.getTime()}>
+                  <time dateTime={d.toISOString()}>{formatOccurrence(d)}</time>
+                </li>
+              ))}
+            </ul>
+            {dates.length > 6 && (
+              <p className="mt-2 text-xs text-[--ink-light]">
+                {t('…and more dates after these', '…y más fechas después de estas')}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Content */}
         <div 
           className="prose prose-lg max-w-none prose-headings:font-serif prose-headings:text-[--sage] prose-a:text-[--sage] hover:prose-a:text-[--sage-mid] prose-strong:text-[--ink-dark]"

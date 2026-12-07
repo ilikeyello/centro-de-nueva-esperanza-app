@@ -466,6 +466,10 @@ serve(async (req) => {
     let job: Delivery | null = null;
 
     if (type === "INSERT" && table === "announcements") {
+      // Regular bulletin posts (kind = 'post') are not announcements: no push.
+      if (record.kind === "post") {
+        return json({ message: "Regular post - no notification sent" });
+      }
       job = { orgId: record.organization_id, type: "announcement", content: announcementContent(record), itemId: record.id };
 
     } else if (type === "INSERT" && table === "events") {
