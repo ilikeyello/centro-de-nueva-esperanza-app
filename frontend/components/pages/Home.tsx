@@ -28,8 +28,6 @@ const CYCLE_MS = 12000;
 const CYCLE_MAX = 8;
 /** Space between cards while they slide (wider than the clipping gutter, so no sliver of the next card shows). */
 const SLIDE_GAP_PX = 24;
-/** A drag shorter than this (or 20% of the card width, if more) snaps back instead of changing card. */
-const SWIPE_MIN_PX = 50;
 
 /**
  * A row of cards that slides sideways: the whole card exits as the next one
@@ -52,11 +50,7 @@ function Carousel({
   label: string;
 }) {
   const [pos, setPos] = useState(0);
-  const [drag, setDrag] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const [restart, setRestart] = useState(0);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ id: number; startX: number; startY: number; locked: boolean } | null>(null);
   const reducedMotion =
     typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -65,63 +59,15 @@ function Carousel({
 
   // Every change of `pos` (timer, swipe or dot) restarts this timer.
   useEffect(() => {
-    if (count < 2 || dragging || reducedMotion) return;
+    if (count < 2 || reducedMotion) return;
     const timer = window.setTimeout(() => {
       if (document.hidden) setRestart((r) => r + 1);
       else setPos((p) => p + 1);
     }, CYCLE_MS);
     return () => window.clearTimeout(timer);
-  }, [count, dragging, pos, restart, reducedMotion]);
+  }, [count, pos, restart, reducedMotion]);
 
   if (count < 2) return <>{count === 1 ? renderItem(0) : null}</>;
-
-  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    gesture.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, locked: false };
-  };
-
-  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const g = gesture.current;
-    if (!g || g.id !== e.pointerId) return;
-    const dx = e.clientX - g.startX;
-    const dy = e.clientY - g.startY;
-    if (!g.locked) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (Math.abs(dy) > Math.abs(dx)) {
-        gesture.current = null; // an up/down scroll: leave it to the page
-        return;
-      }
-      g.locked = true;
-      setDragging(true);
-      // Capturing only now (not on pointer down) keeps plain taps on the buttons working.
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        /* not capturable: the drag still works while the finger stays on the card */
-      }
-    }
-    setDrag(dx);
-  };
-
-  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const g = gesture.current;
-    if (!g || g.id !== e.pointerId) return;
-    gesture.current = null;
-    if (!g.locked) return;
-    const width = frameRef.current?.clientWidth ?? 300;
-    const dx = e.clientX - g.startX;
-    const threshold = Math.max(SWIPE_MIN_PX, width * 0.2);
-    setDragging(false);
-    setDrag(0);
-    if (dx <= -threshold) setPos((p) => p + 1);
-    else if (dx >= threshold) setPos((p) => p - 1);
-  };
-
-  const onPointerCancel = () => {
-    gesture.current = null;
-    setDragging(false);
-    setDrag(0);
-  };
 
   const slots = [pos - 1, pos, pos + 1];
 
@@ -129,17 +75,10 @@ function Carousel({
     <div>
       {/* The padding gives the cards' shadows room; the clipping hides the neighbours. */}
       <div
-        ref={frameRef}
-        data-swipe-lock
         role="group"
         aria-roledescription="carousel"
         aria-label={label}
         className="-mx-4 -my-5 overflow-hidden px-4 py-5"
-        style={{ touchAction: "pan-y" }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
       >
         <div className="grid">
           {/* Invisible copies of every card, so the row is always as tall as the tallest one. */}
@@ -160,8 +99,8 @@ function Carousel({
               className="cne-fade-in"
               style={{
                 gridArea: "1 / 1",
-                transform: `translateX(calc(${p - pos} * (100% + ${SLIDE_GAP_PX}px) + ${drag}px))`,
-                transition: dragging || reducedMotion ? "none" : "transform 500ms cubic-bezier(0.22, 0.8, 0.3, 1)",
+                transform: `translateX(calc(${p - pos} * (100% + ${SLIDE_GAP_PX}px))`,
+                transition: reducedMotion ? "none" : "transform 500ms cubic-bezier(0.22, 0.8, 0.3, 1)",
               }}
             >
               {renderItem(mod(p))}
@@ -170,24 +109,16 @@ function Carousel({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-center" role="tablist" aria-label={label}>
+      {/* Position dots: just an indicator, the cards advance on their own. */}
+      <div className="mt-3 flex items-center justify-center gap-1.5" aria-hidden="true">
         {Array.from({ length: count }, (_, i) => (
-          <button
+          <span
             key={i}
-            type="button"
-            role="tab"
-            aria-selected={i === current}
-            aria-label={`${i + 1} / ${count}`}
-            onClick={() => setPos(pos + (i - current))}
-            className="flex h-6 w-6 items-center justify-center [-webkit-tap-highlight-color:transparent]"
-          >
-            <span
-              className={cn(
-                "block h-2 rounded-full transition-all",
-                i === current ? "w-5 bg-[--sage]" : "w-2 bg-[--border-color]"
-              )}
-            />
-          </button>
+            className={cn(
+              "block h-2 rounded-full transition-all",
+              i === current ? "w-5 bg-[--sage]" : "w-2 bg-[--border-color]"
+            )}
+          />
         ))}
       </div>
     </div>
@@ -340,16 +271,16 @@ export function Home({ onNavigate }: HomeProps) {
           {t("Upcoming Event", "Próximo Evento")}
         </p>
         {ev.imageUrl && (
-          <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+          <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid]">
             <img
               src={ev.imageUrl}
               alt={t(ev.titleEn, ev.titleEs)}
-              className="h-full w-full object-contain"
+              className="h-full w-full object-cover"
               draggable={false}
             />
           </div>
         )}
-        <h3 className="mt-2 serif-heading text-xl font-bold text-[--ink-dark]">
+        <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark]">
           {t(ev.titleEn, ev.titleEs)}
         </h3>
         <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
@@ -388,19 +319,19 @@ export function Home({ onNavigate }: HomeProps) {
         </p>
       </div>
       {announcement.imageUrl && (
-        <div className="mt-4 aspect-video overflow-hidden rounded-xl bg-[--surface-mid]">
+        <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid]">
           <img
             src={announcement.imageUrl}
             alt={t(announcement.titleEn, announcement.titleEs)}
-            className="h-full w-full object-contain"
+            className="h-full w-full object-cover"
             draggable={false}
           />
         </div>
       )}
-      <h3 className="mt-3 serif-heading text-xl font-bold text-[--ink-dark]">
+      <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark]">
         {htmlToPlainText(t(announcement.titleEn, announcement.titleEs))}
       </h3>
-      <p className="mt-2 line-clamp-4 text-[--ink-mid]">
+      <p className="mt-2 line-clamp-3 text-[--ink-mid]">
         {htmlToPlainText(t(announcement.contentEn, announcement.contentEs))}
       </p>
       <div className="mt-auto flex items-center justify-between gap-4 pt-4">
