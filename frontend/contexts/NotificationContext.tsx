@@ -132,8 +132,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     // Handle notification tap → navigate to whatever the notification was about
     PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
       const data: any = action.notification.data ?? {};
-      const hash: string | undefined = data.url || data.link;
-      if (!hash) return;
+      // Prefer the link the server sent; otherwise AppInner derives it from `type`.
+      const hash: string = data.url || data.link || '';
+      if (!hash && !data.type) return;
 
       const intent: NavIntent = {
         hash,
@@ -148,7 +149,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       // Persist first for the cold-start path, then hand it to the running app.
       void storeNavIntent(intent);
       window.dispatchEvent(new MessageEvent('message', {
-        data: { type: 'NAVIGATE', ...intent },
+        // `type` must stay "NAVIGATE" (that's what AppInner listens for); the
+        // notification's own kind travels as itemType.
+        data: { ...intent, type: 'NAVIGATE', itemType: intent.type ?? null },
       }));
     });
 

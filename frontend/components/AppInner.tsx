@@ -653,8 +653,22 @@ export function AppInner() {
   // way. `itemId` is what makes the tap open the specific announcement or
   // event rather than dropping the user on the list.
   useEffect(() => {
-    const goToIntent = ({ hash: raw, itemId }: { hash: string; itemId?: string | number | null }) => {
-      const hash = raw.startsWith("/") ? raw.slice(1) : raw;
+    const goToIntent = ({ hash: raw, itemId, type }: { hash?: string; itemId?: string | number | null; type?: string | null }) => {
+      let hash = (raw ?? "").startsWith("/") ? (raw ?? "").slice(1) : (raw ?? "");
+      // No link in the payload? Work it out from what kind of notification it was.
+      if (!hash) {
+        const byType: Record<string, string> = {
+          announcement: "#news-announcements", event: "#news-events",
+          livestream: "#live", devotional: "#sermons", verse: "#verse", bulletin: "#bulletin",
+        };
+        hash = (type && byType[type]) || "";
+      }
+      // A livestream push opens the Live tab, and a new-devotional push opens that sermon,
+      // even though the server's link for both is just "#media".
+      if (hash === "#media") {
+        if (type === "livestream") hash = "#live";
+        else if (type === "devotional") hash = "#sermons";
+      }
       const path = window.location.pathname;
 
       // Announce the target item after the page switch, so whichever page
@@ -742,7 +756,11 @@ export function AppInner() {
     const handleMessage = (event: MessageEvent) => {
       if (event.data?.type !== "NAVIGATE") return;
       clearStoredIntent();
-      goToIntent({ hash: event.data.hash ?? "", itemId: event.data.itemId ?? null });
+      goToIntent({
+        hash: event.data.hash ?? "",
+        itemId: event.data.itemId ?? null,
+        type: event.data.itemType ?? null,
+      });
     };
 
     if ("serviceWorker" in navigator) {
