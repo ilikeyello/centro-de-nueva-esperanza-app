@@ -337,7 +337,7 @@ export function BulletinBoard() {
   };
 
   return (
-    <div className="container mx-auto space-y-8 px-4 py-8">
+    <div className="container mx-auto max-w-6xl space-y-8 px-4 py-8 md:px-8">
       <div className="space-y-8">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
@@ -347,13 +347,17 @@ export function BulletinBoard() {
           </div>
         </div>
 
-        {/* Pinned items, then urgent announcements, then events, then the rest */}
-        <div className="space-y-6">
+        {/* Pinned items, then urgent announcements, then events, then the rest.
+            Phone: one list. iPad: 2 thumbnails per row, desktop: 3. An opened
+            post takes the whole row so it has room to read. */}
+        <div className="space-y-6 md:grid md:grid-flow-row-dense md:grid-cols-2 md:gap-6 md:space-y-0 lg:grid-cols-3">
           {feed.map((item) => {
             const isOpen = openKey === item.key;
-            const wrapperClass = `relative group scroll-mt-24 transition-shadow duration-500 ${
-              focusedItemId === item.key ? "cne-notification-focus" : ""
-            }`;
+            const wrapperClass = cn(
+              "relative group scroll-mt-24 transition-shadow duration-500",
+              isOpen && "md:col-span-full",
+              focusedItemId === item.key && "cne-notification-focus"
+            );
 
             if (item.kind === "event") {
               const eventItem = item.data;

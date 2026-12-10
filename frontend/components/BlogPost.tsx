@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Calendar, MapPin, Clock, User, ChevronDown, ChevronUp, Images, Pin, Repeat } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { PostImageCarousel } from './PostImageCarousel';
@@ -108,6 +108,10 @@ export function BlogPost({
     onExpandedChange?.(open);
   };
   const articleRef = useRef<HTMLElement>(null);
+  // Text-only posts show their text, cut off at a fixed height. This tracks
+  // whether anything was actually cut off, so "More details" only shows then.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
 
   useEffect(() => {
     if (forceExpanded) setExpanded(true);
@@ -196,58 +200,117 @@ export function BlogPost({
       minute: '2-digit',
     });
 
-  const moreLabel = type === 'event' ? t('More details', 'Más detalles') : t('Read more', 'Leer más');
+  // Use the same hook position on every render (the compact view returns early below).
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [content, expanded, photos.length]);
 
   // ── Compact view ──────────────────────────────────────────────────────────
+  // With a photo: a wide thumbnail with the title laid over the bottom of the
+  // picture (like a video preview). Without one: the post's own text, cut off
+  // at a fixed height, with "More details" when something was cut off.
   if (!expanded) {
-    return (
-      <article ref={articleRef} className="warm-card rounded-2xl overflow-hidden scroll-mt-24">
-        {priority === 'urgent' && (
-          <div className="h-1 w-full" style={{ backgroundColor: "var(--terra)" }} />
+    const when = formatShortDate(eventDate || date);
+    const chips = (onPhoto: boolean) => (
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${onPhoto ? 'text-white/85' : 'text-[--ink-mid]'}`}>
+        <span className={onPhoto
+          ? 'rounded-md bg-white/20 px-2 py-0.5 font-medium backdrop-blur-sm'
+          : 'rounded-md bg-[--sage-light] px-2 py-0.5 font-medium text-[--sage]'}>
+          {getTypeLabel()}
+        </span>
+        {pinned && (
+          <span className="inline-flex items-center gap-1">
+            <Pin className="h-3 w-3" />
+            {t('Pinned', 'Fijado')}
+          </span>
         )}
-        <button
-          type="button"
-          onClick={() => setExpanded(true)}
-          className="flex w-full items-center gap-4 p-3 text-left [-webkit-tap-highlight-color:transparent]"
+        <span className="inline-flex items-center gap-1">
+          {eventDate ? <Calendar className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+          {when}
+        </span>
+        {scheduleNote && (
+          <span className="inline-flex items-center gap-1">
+            <Repeat className="h-3 w-3" />
+            {scheduleNote}
+          </span>
+        )}
+      </div>
+    );
+
+    if (photos.length > 0) {
+      return (
+        <article ref={articleRef} className="warm-card flex h-full flex-col overflow-hidden rounded-lg scroll-mt-24">
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            aria-expanded={false}
+            aria-label={title}
+            className="relative block aspect-video w-full flex-1 bg-[--surface-mid] text-left [-webkit-tap-highlight-color:transparent]"
+          >
+            <img src={photos[0]} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" draggable={false} />
+            {priority === 'urgent' && (
+              <div className="absolute inset-x-0 top-0 h-1" style={{ backgroundColor: 'var(--terra)' }} />
+            )}
+            {photos.length > 1 && (
+              <span className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                <Images className="h-3 w-3" />
+                {photos.length}
+              </span>
+            )}
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-4 pb-3 pt-14">
+              {chips(true)}
+              <h2 className="mt-1.5 line-clamp-2 serif-heading text-xl font-bold leading-snug text-white">
+                {title}
+              </h2>
+            </div>
+          </button>
+        </article>
+      );
+    }
+
+    return (
+      <article ref={articleRef} className="warm-card h-full overflow-hidden rounded-lg scroll-mt-24">
+        {priority === 'urgent' && (
+          <div className="h-1 w-full" style={{ backgroundColor: 'var(--terra)' }} />
+        )}
+        <div
+          role="button"
+          tabIndex={0}
           aria-expanded={false}
+          onClick={() => setExpanded(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(true); }
+          }}
+          className="block cursor-pointer p-4 text-left [-webkit-tap-highlight-color:transparent]"
         >
-          {photos.length > 0 && (
-            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-[--surface-mid]">
-              <img src={photos[0]} alt="" className="h-full w-full object-cover" loading="lazy" draggable={false} />
-              {photos.length > 1 && (
-                <span className="absolute bottom-1 right-1 flex items-center gap-0.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                  <Images className="h-2.5 w-2.5" />
-                  {photos.length}
-                </span>
-              )}
-            </div>
-          )}
-          <div className={`min-w-0 flex-1 ${photos.length > 0 ? '' : 'px-2 py-1'}`}>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[--ink-mid]">
-              <span className="rounded-full bg-[--sage-light] px-2 py-0.5 font-medium text-[--sage]">
-                {getTypeLabel()}
-              </span>
-              {pinnedChip}
-              <span className="inline-flex items-center gap-1">
-                {eventDate ? <Calendar className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                {formatShortDate(eventDate || date)}
-              </span>
-              {scheduleNote && (
-                <span className="inline-flex items-center gap-1">
-                  <Repeat className="h-3 w-3" />
-                  {scheduleNote}
-                </span>
-              )}
-            </div>
-            <h2 className="mt-1.5 line-clamp-2 serif-heading text-lg font-bold leading-snug text-[--ink-dark]">
-              {title}
-            </h2>
-            <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold text-[--sage]">
-              {moreLabel}
+          {chips(false)}
+          <h2 className="mt-2 line-clamp-2 serif-heading text-xl font-bold leading-snug text-[--ink-dark]">
+            {title}
+          </h2>
+          <div className="relative mt-2">
+            <div
+              ref={bodyRef}
+              className="pointer-events-none max-h-36 overflow-hidden prose max-w-none prose-p:my-1 prose-headings:text-[--sage] prose-strong:text-[--ink-dark]"
+              dangerouslySetInnerHTML={{ __html: neutralizeDefaultTextColors(content) }}
+            />
+            {clipped && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[--card-bg,#fff] to-transparent opacity-80" />
+            )}
+          </div>
+          {clipped && (
+            <span className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-[--sage]">
+              {t('More details', 'Más detalles')}
               <ChevronDown className="h-4 w-4" />
             </span>
-          </div>
-        </button>
+          )}
+        </div>
       </article>
     );
   }
@@ -256,7 +319,7 @@ export function BlogPost({
   return (
     <article
       ref={articleRef}
-      className="warm-card blogpost-expand rounded-2xl overflow-hidden scroll-mt-24 transition-all hover:shadow-lg"
+      className="warm-card blogpost-expand mx-auto w-full max-w-3xl rounded-2xl overflow-hidden scroll-mt-24 transition-all hover:shadow-lg"
       style={{ border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.12), 0 1px 4px rgba(0,0,0,0.07)" }}
     >
       {/* Urgent accent bar */}
