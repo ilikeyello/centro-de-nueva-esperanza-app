@@ -96,16 +96,16 @@ export function VerseOfTheDayHero({ verse }: { verse: DailyVerse | null }) {
     <button
       type="button"
       onClick={() => window.dispatchEvent(new CustomEvent("cne-open-verse"))}
-      className="hero-verse mx-auto mt-6 block max-w-md px-2 text-center text-white [-webkit-tap-highlight-color:transparent]"
+      className="hero-verse mx-auto mt-6 block max-w-md px-2 text-center text-white [-webkit-tap-highlight-color:transparent] md:mt-8 md:max-w-2xl lg:max-w-3xl"
       aria-label={t("Open verse of the day", "Abrir versículo del día")}
     >
-      <span className="block text-[0.7rem] font-semibold uppercase tracking-[0.25em] text-white/85">
+      <span className="block text-[0.7rem] font-semibold uppercase tracking-[0.25em] text-white/85 md:text-xs">
         {t("Verse of the Day", "Versículo del Día")}
       </span>
-      <span className="mt-3 block serif-heading text-xl leading-snug line-clamp-5 sm:text-2xl">
+      <span className="mt-3 block serif-heading text-xl leading-snug line-clamp-5 sm:text-2xl md:mt-5 md:text-[1.9rem] md:leading-[1.45] lg:text-[2.1rem]">
         &ldquo;{verse.text}&rdquo;
       </span>
-      <span className="mt-3 block text-sm font-semibold text-white/90">
+      <span className="mt-3 block text-sm font-semibold text-white/90 md:mt-5 md:text-base">
         {language === "en" ? verse.referenceEn : verse.referenceEs}
         <span className="ml-2 font-normal uppercase tracking-wider text-white/70">
           {verse.version.toUpperCase()}
@@ -347,14 +347,16 @@ export function VerseOfTheDayDialog({ verse, loading = false }: { verse: DailyVe
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
-      {/* Full-screen takeover: the canyon photo, blurred (the frosted glass),
-          with the white logo and the verse straight on top. shadcn's
+      {/* Phone: full-screen takeover — the canyon photo, blurred (the frosted
+          glass), with the white logo and the verse straight on top. shadcn's
           DialogContent is a centered, sized card, so its sizing/translate
-          defaults are unwound to fill the screen. Styles: .verse-dialog* in
-          index.css. */}
+          defaults are unwound to fill the screen.
+          iPad / desktop: the same frosted glass as a centered card over the
+          softly blurred page. Styles: .verse-dialog* in index.css. */}
       <DialogContent
         showCloseButton={false}
-        className="verse-dialog fixed inset-0 top-0 left-0 z-[80] flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col items-center gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none"
+        overlayClassName="md:bg-black/25 md:backdrop-blur-md"
+        className="verse-dialog fixed inset-0 top-0 left-0 z-[80] flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col items-center gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none sm:max-w-none md:inset-auto md:top-1/2 md:left-1/2 md:h-[min(42rem,86dvh)] md:w-[min(44rem,calc(100vw-4rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[2rem] md:border md:border-white/40 md:shadow-[0_30px_80px_-20px_rgba(20,28,42,0.55)]"
         aria-describedby={undefined}
         // Radix focuses the first focusable child on open, which drew a focus
         // ring around the close button the moment the popup appeared.
@@ -371,15 +373,14 @@ export function VerseOfTheDayDialog({ verse, loading = false }: { verse: DailyVe
           type="button"
           onClick={close}
           // Offset by the safe-area inset so it clears the notch / status bar.
-          className="verse-dialog-close absolute right-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-30 p-2 text-white outline-none ring-0 [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:outline-none"
+          className="verse-dialog-close absolute right-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-30 md:right-5 md:top-5 p-2 text-white outline-none ring-0 [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:outline-none"
           aria-label={t("Close", "Cerrar")}
         >
           <X className="h-7 w-7" />
         </button>
 
         <div
-          className="verse-dialog-text relative z-10 flex h-full w-full flex-col items-center text-center text-white"
-          style={{ paddingTop: "calc(env(safe-area-inset-top) + 4rem)", paddingBottom: "calc(env(safe-area-inset-bottom) + 1.5rem)" }}
+          className="verse-dialog-text relative z-10 flex h-full w-full flex-col items-center pt-[calc(env(safe-area-inset-top)+4rem)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-white md:pt-10 md:pb-9"
         >
           <img
             ref={logoRef}
@@ -388,7 +389,7 @@ export function VerseOfTheDayDialog({ verse, loading = false }: { verse: DailyVe
             alt=""
             width={1000}
             height={598}
-            className="-my-4 h-auto w-[160px] shrink-0"
+            className="-my-4 h-auto w-[160px] shrink-0 md:w-[150px]"
           />
 
 
@@ -406,7 +407,7 @@ export function VerseOfTheDayDialog({ verse, loading = false }: { verse: DailyVe
               return (
                 <div
                   key={idx}
-                  className="flex h-full w-full shrink-0 flex-col items-center justify-center overflow-y-auto px-8"
+                  className="flex h-full w-full shrink-0 flex-col items-center justify-center overflow-y-auto px-8 md:px-14"
                   style={{ scrollSnapAlign: "center", scrollSnapStop: "always" }}
                 >
                   <blockquote className={`serif-heading ${textSize} leading-relaxed`}>

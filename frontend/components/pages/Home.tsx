@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Calendar, Gamepad2, Heart, MapPin, Megaphone, Languages, Clock, Users, Play, BookOpen, Repeat } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -72,34 +72,27 @@ function Carousel({
   const slots = [pos - 1, pos, pos + 1];
 
   return (
-    <div>
+    <div className="flex flex-1 flex-col">
       {/* The padding gives the cards' shadows room; the clipping hides the neighbours. */}
       <div
         role="group"
         aria-roledescription="carousel"
         aria-label={label}
-        className="-mx-4 -my-5 overflow-hidden px-4 py-5"
+        className="-mx-4 -my-4 flex flex-1 flex-col overflow-hidden px-4 py-4"
       >
-        <div className="grid">
-          {/* Invisible copies of every card, so the row is always as tall as the tallest one. */}
-          {Array.from({ length: count }, (_, i) => (
-            <div
-              key={`size-${i}`}
-              aria-hidden="true"
-              {...({ inert: "" } as object)}
-              className="pointer-events-none invisible"
-              style={{ gridArea: "1 / 1" }}
-            >
-              {renderItem(i)}
-            </div>
-          ))}
+        {/* The card on screen sits in the normal page flow, so the row is
+            always exactly as tall as that card — nothing measured in JS, so the
+            sections below can never end up underneath it. The cards sliding in
+            and out are laid on top of it and don't take up space. */}
+        <div className="relative flex flex-1 flex-col">
           {slots.map((p) => (
             <div
               key={p}
-              className="cne-fade-in"
+              className={cn("cne-fade-in", p === pos ? "relative flex flex-1 flex-col" : "absolute inset-x-0 top-0 flex flex-col")}
+              aria-hidden={p === pos ? undefined : true}
+              {...(p === pos ? {} : ({ inert: "" } as object))}
               style={{
-                gridArea: "1 / 1",
-                transform: `translateX(calc(${p - pos} * (100% + ${SLIDE_GAP_PX}px))`,
+                transform: `translateX(calc(${p - pos} * (100% + ${SLIDE_GAP_PX}px)))`,
                 transition: reducedMotion ? "none" : "transform 500ms cubic-bezier(0.22, 0.8, 0.3, 1)",
               }}
             >
@@ -266,12 +259,12 @@ export function Home({ onNavigate }: HomeProps) {
   const renderEventCard = (ev: (typeof homeEvents)[number]["ev"], next: Date) => {
     const repeatText = describeRepeat(ev.repeat, language);
     return (
-      <section className="warm-card flex h-full flex-col p-6">
+      <section className="warm-card flex flex-1 flex-col p-6 md:p-7">
         <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
           {t("Upcoming Event", "Próximo Evento")}
         </p>
         {ev.imageUrl && (
-          <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid]">
+          <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid] md:mt-4 md:h-44">
             <img
               src={ev.imageUrl}
               alt={t(ev.titleEn, ev.titleEs)}
@@ -280,7 +273,7 @@ export function Home({ onNavigate }: HomeProps) {
             />
           </div>
         )}
-        <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark]">
+        <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark] md:mt-3 md:text-2xl">
           {t(ev.titleEn, ev.titleEs)}
         </h3>
         <div className="mt-3 flex flex-col gap-2 text-sm text-[--ink-mid]">
@@ -311,7 +304,7 @@ export function Home({ onNavigate }: HomeProps) {
   };
 
   const renderAnnouncementCard = (announcement: (typeof homeAnnouncements)[number]) => (
-    <section className="warm-card flex h-full flex-col p-6">
+    <section className="warm-card flex flex-1 flex-col p-6 md:p-7">
       <div className="flex items-center gap-2">
         <Megaphone className="h-4 w-4 text-[--sage]" />
         <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
@@ -319,7 +312,7 @@ export function Home({ onNavigate }: HomeProps) {
         </p>
       </div>
       {announcement.imageUrl && (
-        <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid]">
+        <div className="mt-3 h-32 overflow-hidden rounded-xl bg-[--surface-mid] md:mt-4 md:h-44">
           <img
             src={announcement.imageUrl}
             alt={t(announcement.titleEn, announcement.titleEs)}
@@ -328,10 +321,10 @@ export function Home({ onNavigate }: HomeProps) {
           />
         </div>
       )}
-      <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark]">
+      <h3 className="mt-2 line-clamp-2 serif-heading text-xl font-bold text-[--ink-dark] md:mt-3 md:text-2xl">
         {htmlToPlainText(t(announcement.titleEn, announcement.titleEs))}
       </h3>
-      <p className="mt-2 line-clamp-3 text-[--ink-mid]">
+      <p className="mt-2 line-clamp-3 text-[--ink-mid] md:line-clamp-6">
         {htmlToPlainText(t(announcement.contentEn, announcement.contentEs))}
       </p>
       <div className="mt-auto flex items-center justify-between gap-4 pt-4">
@@ -426,7 +419,7 @@ export function Home({ onNavigate }: HomeProps) {
         <img
           src={heroImageUrl}
           alt={t("Church congregation worshiping together", "Congregación adorando juntos")}
-          className="hero-image hero-fade-mask w-full object-cover h-[100vh] md:h-[40rem] object-[33%_55%] md:object-[60%_55%]"
+          className="hero-image hero-fade-mask w-full object-cover h-[100vh] md:h-[clamp(46rem,92vh,64rem)] object-[33%_55%] md:object-[60%_55%]"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[--sage]/10 via-transparent to-transparent" />
         {/* The photo fades itself out (.hero-fade-mask), so it blends into
@@ -443,7 +436,7 @@ export function Home({ onNavigate }: HomeProps) {
             </button>
           </div>
           
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 pt-[6vh] text-center safe-area-padding md:pt-0 md:translate-y-8">
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 pt-[6vh] text-center safe-area-padding md:px-10 md:pt-16">
             <img
               data-hero-logo
               src="/cne_logo_white.png"
@@ -453,9 +446,10 @@ export function Home({ onNavigate }: HomeProps) {
               // The soft shadow is baked into the PNG (with transparent padding,
               // hence the larger width): CSS drop-shadow drew a dark box
               // around the logo on iPhone, especially while it animates.
-              className="-my-5 h-auto w-[200px] sm:-my-6 sm:w-[240px] md:-my-7 md:w-[280px]"
+              className="-my-5 h-auto w-[200px] sm:-my-6 sm:w-[240px] md:-my-5 md:w-[190px] lg:w-[210px]"
             />
             <VerseOfTheDayHero verse={verse} />
+            <div className="flex flex-col items-center md:mt-3 md:flex-row md:gap-4">
             {/* Opens today's verse in the app's Bible page, scrolled to and highlighted. */}
             {verse && (
               <button
@@ -468,7 +462,7 @@ export function Home({ onNavigate }: HomeProps) {
                   );
                   onNavigate("bible");
                 }}
-                className="hero-live-btn mt-5 flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
+                className="hero-live-btn mt-5 flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white md:mt-0 md:px-6 md:py-3 md:text-base"
               >
                 <BookOpen className="h-4 w-4" />
                 {t("Read in Bible", "Leer en la Biblia")}
@@ -482,7 +476,7 @@ export function Home({ onNavigate }: HomeProps) {
                 window.dispatchEvent(new CustomEvent("cne-media-tab", { detail: "live" }));
                 onNavigate("media");
               }}
-              className={`hero-live-btn mt-4 flex items-center gap-2.5 rounded-full px-6 py-3 text-base font-semibold text-white${livestreamIsLive ? " is-live" : ""}`}
+              className={`hero-live-btn mt-4 flex items-center gap-2.5 rounded-full px-6 py-3 text-base font-semibold text-white md:mt-0${livestreamIsLive ? " is-live" : ""}`}
             >
               {livestreamIsLive ? (
                 <>
@@ -499,14 +493,17 @@ export function Home({ onNavigate }: HomeProps) {
                 </>
               )}
             </button>
+            </div>
           </div>
       </section>
-      <div className="container mx-auto space-y-10 px-4 -mt-16 relative z-10">
-        {/* Top row: Upcoming Event first in DOM (top on mobile), right column on desktop */}
-        <div className="grid gap-8 lg:grid-cols-3">
+      <div className="container mx-auto max-w-6xl space-y-10 px-4 -mt-16 relative z-10 md:space-y-14 md:px-8">
+        {/* Phone: event, quick actions, announcements — one under the other.
+            iPad / desktop: event and announcements side by side as equal
+            halves, quick actions as a full-width row under them. */}
+        <div className="grid gap-8 md:grid-cols-2">
           {/* Upcoming Event — first in DOM so it's top on mobile; col 3 on desktop */}
           {!eventsLoading && !eventsError && homeEvents.length > 0 ? (
-            <div className="lg:col-start-3 lg:row-start-1">
+            <div className={cn("flex flex-col md:order-1", homeAnnouncements.length === 0 && "md:col-span-2")}>
               <Carousel
                 count={homeEvents.length}
                 label={t("Upcoming events", "Próximos eventos")}
@@ -514,7 +511,7 @@ export function Home({ onNavigate }: HomeProps) {
               />
             </div>
           ) : (
-          <section className="warm-card p-6 lg:col-start-3 lg:row-start-1">
+          <section className={cn("warm-card p-6 md:order-1 md:p-7", homeAnnouncements.length === 0 && "md:col-span-2")}>
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[--sage]">
               {t("Upcoming Event", "Próximo Evento")}
             </p>
@@ -599,11 +596,11 @@ export function Home({ onNavigate }: HomeProps) {
           )}
 
           {/* Quick Actions — cols 1–2 on desktop, second on mobile */}
-          <div className="space-y-6 lg:col-start-1 lg:col-span-2 lg:row-start-1">
+          <div className="space-y-6 md:order-3 md:col-span-2">
             <h2 className="serif-heading text-3xl font-bold text-[--ink-dark]">
               {t("Quick Actions", "Acciones Rápidas")}
             </h2>
-            <div className="grid gap-4 grid-cols-2">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               {quickActions.map((action) => {
                 const Icon = action.icon;
 
@@ -677,15 +674,19 @@ export function Home({ onNavigate }: HomeProps) {
               })}
             </div>
 
-            {/* Active announcements, sliding, directly under the Quick Action buttons. */}
-            {homeAnnouncements.length > 0 && (
+          </div>
+
+          {/* Active announcements, sliding: under Quick Actions on phones,
+              next to the event on iPad / desktop. */}
+          {homeAnnouncements.length > 0 && (
+            <div className="flex flex-col md:order-2">
               <Carousel
                 count={homeAnnouncements.length}
                 label={t("Announcements", "Anuncios")}
                 renderItem={(i) => renderAnnouncementCard(homeAnnouncements[i])}
               />
-            )}
-          </div>
+            </div>
+          )}
 
         </div>
 
